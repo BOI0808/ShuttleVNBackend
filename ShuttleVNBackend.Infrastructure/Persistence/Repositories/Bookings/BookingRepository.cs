@@ -238,9 +238,11 @@ public class BookingRepository(ShuttleVnDbContext dbContext) : IBookingRepositor
         if (!string.IsNullOrWhiteSpace(phoneOrEmail))
         {
             var trimmed = phoneOrEmail.Trim();
+            var normalizedEmail = CustomerProfileRules.NormalizeEmail(trimmed);
+            var normalizedPhone = CustomerProfileRules.NormalizePhone(trimmed);
             query = query.Where(b =>
-                b.Customer.Phone == trimmed ||
-                b.Customer.Email.Equals(trimmed, StringComparison.CurrentCultureIgnoreCase));
+                b.Customer.Phone == normalizedPhone ||
+                b.Customer.Email.ToLower().Trim() == normalizedEmail);
         }
 
         return await query.FirstOrDefaultAsync(ct);

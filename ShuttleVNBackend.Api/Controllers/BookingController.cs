@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using ShuttleVNBackend.Api.Common;
 using ShuttleVNBackend.Api.DTOs.Common;
 using ShuttleVNBackend.Application.Common;
@@ -138,12 +139,20 @@ public class BookingController(
 
     [HttpGet("code/{code}")]
     [AllowAnonymous]
-    public async Task<ActionResult<ApiResponse<BookingDto>>> GetBookingByCode(
+    [EnableRateLimiting(AssistantRateLimit.LookupPolicyName)]
+    [ProducesResponseType(typeof(ApiResponse<PublicBookingLookupDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status429TooManyRequests)]
+    public async Task<ActionResult<ApiResponse<PublicBookingLookupDto>>> GetBookingByCode(
         [FromRoute] string code,
+        [FromQuery] string? contact = null,
+        [FromQuery] string? phone = null,
         CancellationToken ct = default)
     {
-        var result = await bookingService.GetBookingByCodeAsync(code, ct);
-        if (result == null) return NotFound(ApiResponseFactory.Failure<BookingDto>("Không tìm thấy đơn đặt sân"));
+        var verificationContact = !string.IsNullOrWhiteSpace(contact) ? contact : phone;
+        var result = await bookingService.GetBookingByCodeAsync(code, verificationContact, ct);
+        if (result == null) return NotFound(ApiResponseFactory.Failure<PublicBookingLookupDto>("Không tìm thấy đơn đặt sân"));
 
         return Ok(ApiResponseFactory.Success(result));
     }
