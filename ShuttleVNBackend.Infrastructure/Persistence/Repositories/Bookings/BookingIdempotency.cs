@@ -154,19 +154,21 @@ public sealed class BookingIdempotency(
             }
 
             var response = await action(token);
-            await unitOfWork.AddAsync(new IdempotencyRequest
+            if (response.ValidationErrors is null)
             {
-                Id = Guid.NewGuid(),
-                ActorScope = scope,
-                RequestKey = key,
-                Operation = operation,
-                RequestHash = requestHash,
-                BookingId = bookingId ?? response.BookingId,
-                ResponseStatus = response.ValidationErrors is not null ? StatusCodes.Status400BadRequest
-                    : response.Conflict is null ? StatusCodes.Status200OK : StatusCodes.Status409Conflict,
-                ResponseBody = JsonSerializer.Serialize(response),
-                CreatedAt = clock.GetUtcNow().UtcDateTime
-            }, token);
+                await unitOfWork.AddAsync(new IdempotencyRequest
+                {
+                    Id = Guid.NewGuid(),
+                    ActorScope = scope,
+                    RequestKey = key,
+                    Operation = operation,
+                    RequestHash = requestHash,
+                    BookingId = bookingId ?? response.BookingId,
+                    ResponseStatus = response.Conflict is null ? StatusCodes.Status200OK : StatusCodes.Status409Conflict,
+                    ResponseBody = JsonSerializer.Serialize(response),
+                    CreatedAt = clock.GetUtcNow().UtcDateTime
+                }, token);
+            }
             await unitOfWork.SaveChangesAsync(token);
             return response;
         }, ct);
