@@ -5,11 +5,11 @@ contactPoints:
     name: shuttlevn-webhook
     receivers:
       - uid: shuttlevn-webhook
-        type: webhook
+        type: slack
         disableResolveMessage: false
         settings:
-          url: "{{ alert_webhook_url }}"
-          httpMethod: POST
+          url: "{{ alert_webhook_url }}/slack"
+          recipient: shuttlevn
 
 policies:
   - orgId: 1

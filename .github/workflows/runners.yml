@@ -113,7 +113,17 @@ jobs:
           test "$token" != "null"
 
           script=$(cat <<EOF
-          set -euo pipefail
+          # AWS-RunShellScript executes this with /bin/sh, so bash-only options
+          # such as pipefail are unavailable here.
+          set -eu
+          # hashicorp/setup-terraform shells out to unzip and the converge job
+          # builds a venv, which the minimal Ubuntu AMI does not ship. Install
+          # both before the short-circuit so an already-registered host still
+          # gets repaired.
+          if ! command -v unzip >/dev/null || ! python3 -c 'import ensurepip' >/dev/null 2>&1; then
+            apt-get update -qq
+            apt-get install -y -qq unzip python3-venv
+          fi
           units=\$(systemctl list-units --all --quiet --type=service 2>/dev/null || true)
           case "\$units" in
             *actions.runner.*) echo "runner already installed"; exit 0 ;;

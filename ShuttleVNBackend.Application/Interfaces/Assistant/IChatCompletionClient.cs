@@ -12,11 +12,13 @@ public sealed record ChatCompletionMessage(
 
 public sealed record ChatCompletionRequest(
     IReadOnlyList<ChatCompletionMessage> Messages,
-    IReadOnlyList<ChatToolSpec> Tools);
+    IReadOnlyList<ChatToolSpec> Tools,
+    string ToolChoice = "auto");
 
 public abstract record ChatStreamEvent
 {
     public sealed record TextDelta(string Text) : ChatStreamEvent;
+
     public sealed record ToolCallsReady(IReadOnlyList<ChatToolCall> Calls) : ChatStreamEvent;
 }
 

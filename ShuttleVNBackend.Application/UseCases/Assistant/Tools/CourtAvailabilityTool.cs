@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using ShuttleVNBackend.Application.Common;
+using ShuttleVNBackend.Application.DTOs.Courts;
 using ShuttleVNBackend.Application.Interfaces.Assistant;
 using ShuttleVNBackend.Application.UseCases.Courts.Services;
 
@@ -46,20 +47,17 @@ public sealed class CourtAvailabilityTool(
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.None,
                 out var date))
-        {
             return Error("`date` là bắt buộc và phải có định dạng YYYY-MM-DD.");
-        }
 
         var today = VietnamTime.TodayLocal(clock);
         var horizon = today.AddDays(options.Value.AvailabilityHorizonDays);
 
         if (date < today || date > horizon)
-        {
             return Error(
                 $"`date` phải nằm trong khoảng {today:yyyy-MM-dd} đến {horizon:yyyy-MM-dd}.");
-        }
 
         var grid = await courtService.GetCourtGridAsync(date, ct);
+        var now = VietnamTime.NowLocal(clock);
 
         var payload = new CourtAvailabilityToolResult(
             grid.Date,
@@ -68,12 +66,26 @@ public sealed class CourtAvailabilityTool(
                     court.Court.CourtId,
                     court.Court.Name,
                     court.Slots
+                        .Where(slot => IsBookable(slot, date, now))
                         .Select(slot => new AssistantSlotDto(
                             slot.StartTime, slot.EndTime, slot.DisplayStatus, slot.PricePerHour))
                         .ToList()))
                 .ToList());
 
         return new ToolOutcome(false, payload);
+    }
+
+    /// <summary>
+    ///     Free slots the customer can still book. Booked and closed slots only inflate the
+    ///     payload, and a slot that already ended is noise for the model.
+    /// </summary>
+    private static bool IsBookable(CourtSlotDto slot, DateOnly date, DateTime now)
+    {
+        if (slot.DisplayStatus != "AVAILABLE") return false;
+
+        return date > DateOnly.FromDateTime(now)
+               || TimeOnly.ParseExact(slot.EndTime, "HH:mm", CultureInfo.InvariantCulture)
+               > TimeOnly.FromDateTime(now);
     }
 
     private static ToolOutcome Error(string message)
