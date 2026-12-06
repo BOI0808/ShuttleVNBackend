@@ -8,6 +8,7 @@ using ShuttleVNBackend.Api.Extensions;
 using ShuttleVNBackend.Api.HostedServices;
 using ShuttleVNBackend.Api.Middlewares;
 using ShuttleVNBackend.Api.Options;
+using ShuttleVNBackend.Api.Services;
 using ShuttleVNBackend.Infrastructure.Persistence;
 
 DotEnv.Load(new DotEnvOptions(
@@ -49,6 +50,15 @@ builder.Services.AddCors(options =>
 });
 
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = CsrfTokenService.HeaderName;
+    options.Cookie.Name = CsrfTokenService.AntiforgeryCookieName;
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+});
+builder.Services.AddSingleton<CsrfTokenService>();
 builder.Services.AddHostedService<PendingBookingExpiryService>();
 builder.Services.AddAssistantRateLimit();
 builder.Services.AddObservability(builder.Configuration);
@@ -102,6 +112,7 @@ app.UseCors("Frontend");
 app.UseHttpsRedirection();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseMiddleware<CsrfProtectionMiddleware>();
 app.UseRateLimiter();
 
 app.MapControllers();
