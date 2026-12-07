@@ -20,8 +20,30 @@ public class AuthController(
     AppAuthService appAuthService,
     AccountService accountService,
     PasswordSetupService passwordSetupService,
-    CsrfTokenService csrfTokenService) : ControllerBase
+    CsrfTokenService csrfTokenService,
+    AvatarService avatarService) : ControllerBase
 {
+    [HttpPost("avatar")]
+    [Authorize]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(AvatarService.MaxSize + 64 * 1024)]
+    public async Task<ActionResult<ApiResponse<AvatarDto>>> UploadAvatar(
+        IFormFile file,
+        CancellationToken ct)
+    {
+        await using var content = file.OpenReadStream();
+        var avatarUrl = await avatarService.UploadAsync(User.GetAccountId(), content, file.FileName, ct);
+        return Ok(ApiResponseFactory.Success(new AvatarDto(avatarUrl)));
+    }
+
+    [HttpDelete("avatar")]
+    [Authorize]
+    public async Task<ActionResult<ApiResponse<AvatarDto>>> DeleteAvatar(CancellationToken ct)
+    {
+        await avatarService.DeleteAsync(User.GetAccountId(), ct);
+        return Ok(ApiResponseFactory.Success(new AvatarDto(null)));
+    }
+
     [HttpPost("register")]
     [AllowAnonymous]
     public async Task<ActionResult<ApiResponse<dynamic>>> Register(

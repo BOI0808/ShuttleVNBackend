@@ -7,6 +7,7 @@ public class UserAccount
 {
     public Guid AccountId { get; set; }
     public string LoginEmail { get; set; } = null!;
+    public string? AvatarUrl { get; set; }
 
     [NoAudit] public string PasswordHash { get; set; } = "";
 

@@ -97,6 +97,7 @@ public class ShuttleVnDbContext : DbContext, IUnitOfWork
         {
             entity.HasKey(e => e.AccountId);
             entity.HasIndex(e => e.LoginEmail).IsUnique();
+            entity.Property(e => e.AvatarUrl).HasMaxLength(256);
             entity.Property(e => e.AccountType).HasConversion<string>();
             entity.Property(e => e.Status).HasConversion<string>();
         });
@@ -177,6 +178,7 @@ public class ShuttleVnDbContext : DbContext, IUnitOfWork
 
             entity.HasIndex(e => new { e.Status, e.CreatedAt, e.BookingId });
             entity.HasIndex(e => new { e.Date, e.CourtId, e.StartTime, e.BookingId });
+            entity.HasIndex(e => e.CustomerId);
             entity.HasIndex(e => new { e.CustomerId, e.Date, e.StartTime, e.CreatedAt, e.BookingId });
 
             entity.HasExclusionConstraint(ex => ex

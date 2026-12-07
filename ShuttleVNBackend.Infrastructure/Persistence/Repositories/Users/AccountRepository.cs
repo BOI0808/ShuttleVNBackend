@@ -33,6 +33,18 @@ public class AccountRepository(ShuttleVnDbContext dbContext) : IAccountRepositor
             .FirstOrDefaultAsync(x => x.AccountId == id, ct);
     }
 
+    public async Task<UserAccount?> GetByIdForUpdateAsync(Guid id, CancellationToken ct = default)
+    {
+        if (dbContext.Database.CurrentTransaction is null)
+        {
+            throw new InvalidOperationException("Account row locks require an active transaction.");
+        }
+
+        return await dbContext.UserAccounts
+            .FromSql($"""SELECT * FROM "UserAccounts" WHERE "AccountId" = {id} FOR UPDATE""")
+            .SingleOrDefaultAsync(ct);
+    }
+
     public async Task<UserAccount?> GetByEmailAsync(string email, CancellationToken ct = default)
     {
         return await dbContext.UserAccounts

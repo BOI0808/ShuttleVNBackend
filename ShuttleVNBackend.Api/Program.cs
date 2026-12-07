@@ -2,6 +2,8 @@ using System.Text.Json.Serialization;
 using dotenv.net;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.FileProviders;
 using Serilog;
 using ShuttleVNBackend.Api;
 using ShuttleVNBackend.Api.Extensions;
@@ -9,6 +11,7 @@ using ShuttleVNBackend.Api.HostedServices;
 using ShuttleVNBackend.Api.Middlewares;
 using ShuttleVNBackend.Api.Options;
 using ShuttleVNBackend.Api.Services;
+using ShuttleVNBackend.Application.Interfaces.Users;
 using ShuttleVNBackend.Infrastructure.Persistence;
 
 DotEnv.Load(new DotEnvOptions(
@@ -17,6 +20,11 @@ DotEnv.Load(new DotEnvOptions(
     supportVariableExpansion: false));
 
 var builder = WebApplication.CreateBuilder(args);
+var avatarDirectory = Path.GetFullPath(
+    builder.Configuration["AvatarStorage:Directory"] ?? "uploads/avatars",
+    builder.Environment.ContentRootPath);
+builder.Services.AddSingleton<IAvatarStorage>(services =>
+    new LocalAvatarStorage(avatarDirectory, services.GetRequiredService<ILogger<LocalAvatarStorage>>()));
 
 builder.Host.UseSerilog((context, config) =>
     config.ReadFrom.Configuration(context.Configuration));
@@ -110,6 +118,23 @@ app.UseForwardedHeaders(new ForwardedHeadersOptions
 app.UseCors("Frontend");
 
 app.UseHttpsRedirection();
+Directory.CreateDirectory(avatarDirectory);
+app.UseStaticFiles(new StaticFileOptions
+{
+    FileProvider = new PhysicalFileProvider(avatarDirectory),
+    RequestPath = LocalAvatarStorage.RequestPath,
+    ContentTypeProvider = new FileExtensionContentTypeProvider(new Dictionary<string, string>
+    {
+        [".jpg"] = "image/jpeg",
+        [".png"] = "image/png",
+        [".webp"] = "image/webp"
+    }),
+    OnPrepareResponse = context =>
+    {
+        context.Context.Response.Headers.XContentTypeOptions = "nosniff";
+        context.Context.Response.Headers.CacheControl = "no-cache";
+    }
+});
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseMiddleware<CsrfProtectionMiddleware>();

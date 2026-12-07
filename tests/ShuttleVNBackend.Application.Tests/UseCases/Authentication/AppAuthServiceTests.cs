@@ -70,6 +70,9 @@ public class AppAuthServiceTests
         public Task<UserAccount?> GetByIdAsync(Guid id, CancellationToken ct = default) =>
             throw new NotImplementedException();
 
+        public Task<UserAccount?> GetByIdForUpdateAsync(Guid id, CancellationToken ct = default) =>
+            throw new NotImplementedException();
+
         public Task<UserAccount?> GetByEmailAsync(string email, CancellationToken ct = default) =>
             Task.FromResult<UserAccount?>(null);
     }

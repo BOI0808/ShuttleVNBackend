@@ -67,6 +67,7 @@ public static class DependencyInjection
         services.AddScoped<AppAuthService>();
         services.AddScoped<PasswordSetupService>();
         services.AddScoped<AccountService>();
+        services.AddScoped<AvatarService>();
         services.AddScoped<CustomerService>();
         services.AddScoped<EmployeeService>();
         services.AddScoped<ProfileService>();
