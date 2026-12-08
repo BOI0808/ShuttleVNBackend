@@ -55,7 +55,6 @@ server {
     }
 
     location /api/ {
-        client_max_body_size 3m;
         proxy_pass http://{{ hostvars['private_ec2'].ansible_host }}:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;

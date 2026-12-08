@@ -15,14 +15,9 @@ services:
     # the security group, not by the bind address.
     ports:
       - "8080:8080"
-    volumes:
-      - avatars:/app/uploads/avatars
     networks:
       - default
       - shuttlevn
-
-volumes:
-  avatars:
 
 networks:
   # Shared with the observability stack so the API can push OTLP traces
