@@ -15,9 +15,6 @@ namespace ShuttleVNBackend.Api.Controllers;
 [AllowAnonymous]
 public class AssistantController(AssistantChatService assistantChatService) : ControllerBase
 {
-    private const string AssistantUnavailableMessage =
-        "Trợ lý tạm thời không phản hồi. Vui lòng thử lại sau.";
-
     private static readonly JsonSerializerOptions StreamJson = new(JsonSerializerDefaults.Web);
 
     [HttpPost("chat")]
@@ -51,34 +48,33 @@ public class AssistantController(AssistantChatService assistantChatService) : Co
                 await WriteEventAsync(name, data, ct);
             }
         }
-        catch (AppException ex) when (!Response.HasStarted)
-        {
-            // Failures before the first byte keep the regular JSON error envelope.
-            Response.ContentType = "application/json";
-            Response.StatusCode = ex.StatusCode;
-
-            var errors = ex is ValidationException validation
-                ? validation.Errors
-                : new Dictionary<string, string[]>();
-
-            await Response.WriteAsJsonAsync(
-                ApiResponseFactory.Failure<object>(ex.Message, errors), ct);
-        }
         catch (AppException ex)
         {
-            await WriteEventAsync(
-                "error",
-                JsonSerializer.Serialize(new { code = ex.Code, message = ex.Message }, StreamJson), ct);
+            await WriteErrorAsync(ex, ct);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // Upstream stalled and hit the configured timeout mid-stream.
-            await WriteEventAsync("error", JsonSerializer.Serialize(
-                new { code = "ASSISTANT_UNAVAILABLE", message = AssistantUnavailableMessage },
-                StreamJson), ct);
+            await WriteErrorAsync(new AssistantUnavailableException(), ct);
         }
 
         return new EmptyResult();
+    }
+
+    private async Task WriteErrorAsync(AppException exception, CancellationToken ct)
+    {
+        if (Response.HasStarted)
+        {
+            await WriteEventAsync("error", JsonSerializer.Serialize(
+                new { code = exception.Code, message = exception.Message }, StreamJson), ct);
+            return;
+        }
+
+        Response.StatusCode = exception.StatusCode;
+        var errors = exception is ValidationException validation
+            ? validation.Errors
+            : new Dictionary<string, string[]>();
+        await Response.WriteAsJsonAsync(
+            ApiResponseFactory.Failure<object>(exception.Message, errors), ct);
     }
 
     private static (string Name, string Data) Map(AssistantStreamEvent streamEvent)

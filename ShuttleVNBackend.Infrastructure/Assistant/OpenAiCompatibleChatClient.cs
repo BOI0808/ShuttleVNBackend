@@ -18,6 +18,9 @@ public sealed class OpenAiCompatibleChatClient(
     IOptions<AssistantOptions> options,
     ILogger<OpenAiCompatibleChatClient> logger) : IChatCompletionClient
 {
+    private const int MaxErrorBodyChars = 8192;
+    private const int MaxErrorSummaryChars = 512;
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -34,13 +37,81 @@ public sealed class OpenAiCompatibleChatClient(
         if (string.IsNullOrWhiteSpace(_settings.BaseUrl)
             || string.IsNullOrWhiteSpace(_settings.Model)
             || string.IsNullOrWhiteSpace(_settings.ApiKey))
+        {
+            logger.LogWarning("Assistant provider configuration incomplete (BaseUrl set: {HasBaseUrl}, Model set: {HasModel}, ApiKey set: {HasApiKey})",
+                !string.IsNullOrWhiteSpace(_settings.BaseUrl),
+                !string.IsNullOrWhiteSpace(_settings.Model),
+                !string.IsNullOrWhiteSpace(_settings.ApiKey));
             throw new AssistantUnavailableException();
+        }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(_settings.TimeoutSeconds));
 
+        var (response, body) = await OpenResponseAsync(request, timeout.Token, ct);
+        using var upstreamResponse = response;
+        using var reader = new StreamReader(body, Encoding.UTF8);
+        var accumulator = new ToolCallAccumulator();
+        var finished = false;
+
+        while (await ReadEventDataAsync(reader, timeout.Token, ct) is { } data)
+        {
+            if (data.Trim() == "[DONE]")
+            {
+                finished = true;
+                break;
+            }
+
+            ChatStreamEvent? emitted;
+            try
+            {
+                using var chunk = JsonDocument.Parse(data);
+                var root = chunk.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                {
+                    throw new JsonException();
+                }
+
+                if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+                {
+                    logger.LogWarning("Upstream AI provider returned an SSE error: {ErrorSummary}",
+                        SummarizeError(error));
+                    throw new AssistantUnavailableException();
+                }
+
+                emitted = ParseChunk(root, accumulator, out var choiceFinished);
+                finished |= choiceFinished;
+            }
+            catch (JsonException)
+            {
+                logger.LogWarning("Upstream AI provider returned malformed SSE data");
+                throw new AssistantUnavailableException();
+            }
+
+            if (emitted is not null)
+            {
+                yield return emitted;
+            }
+        }
+
+        if (!finished)
+        {
+            logger.LogWarning("Upstream AI provider closed its SSE stream before completion");
+            throw new AssistantUnavailableException();
+        }
+
+        if (accumulator.HasCalls)
+        {
+            yield return new ChatStreamEvent.ToolCallsReady(accumulator.Build());
+        }
+    }
+
+    private async Task<(HttpResponseMessage Response, Stream Body)> OpenResponseAsync(
+        ChatCompletionRequest request,
+        CancellationToken timeoutToken,
+        CancellationToken ct)
+    {
         HttpResponseMessage? response = null;
-        Stream? body = null;
 
         try
         {
@@ -52,53 +123,88 @@ public sealed class OpenAiCompatibleChatClient(
             httpRequest.Content = JsonContent.Create(BuildPayload(request), options: Json);
 
             response = await httpClient.SendAsync(
-                httpRequest, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+                httpRequest, HttpCompletionOption.ResponseHeadersRead, timeoutToken);
 
             if (!response.IsSuccessStatusCode)
             {
-                logger.LogWarning("Upstream AI provider returned non-success status code: {StatusCode}",
-                    (int)response.StatusCode);
+                var summary = await ReadErrorSummaryAsync(response.Content, timeoutToken, ct);
+                logger.LogWarning("Upstream AI provider returned HTTP {StatusCode}: {ErrorSummary}",
+                    (int)response.StatusCode, summary);
                 throw new AssistantUnavailableException();
             }
 
-            body = await response.Content.ReadAsStreamAsync(timeout.Token);
-        }
-        catch (Exception exception) when (
-            exception is HttpRequestException or OperationCanceledException
-            && !ct.IsCancellationRequested)
-        {
-            logger.LogWarning(exception, "Upstream AI provider request failed with error: {ErrorType}",
-                exception.GetType().Name);
-            response?.Dispose();
-            throw new AssistantUnavailableException();
-        }
-
-        using (response)
-        {
-            using var reader = new StreamReader(body!, Encoding.UTF8);
-
-            var accumulator = new ToolCallAccumulator();
-
-            while (await ReadEventDataAsync(reader, timeout.Token) is { } data)
+            if (!string.Equals(response.Content.Headers.ContentType?.MediaType,
+                    "text/event-stream", StringComparison.OrdinalIgnoreCase))
             {
-                if (data == "[DONE]") break;
-
-                ChatStreamEvent? emitted = null;
-                try
-                {
-                    emitted = ParseChunk(data, accumulator);
-                }
-                catch (JsonException)
-                {
-                    continue;
-                }
-
-                if (emitted is not null) yield return emitted;
+                logger.LogWarning("Upstream AI provider returned a successful response without an SSE content type");
+                throw new AssistantUnavailableException();
             }
 
-            if (accumulator.HasCalls) yield return new ChatStreamEvent.ToolCallsReady(accumulator.Build());
+            return (response, await response.Content.ReadAsStreamAsync(timeoutToken));
+        }
+        catch (Exception ex) when (IsTransportFailure(ex, ct))
+        {
+            response?.Dispose();
+            logger.LogWarning("Upstream AI provider request failed: {ErrorType}", ex.GetType().Name);
+            throw new AssistantUnavailableException();
+        }
+        catch
+        {
+            response?.Dispose();
+            throw;
         }
     }
+
+    private async Task<string> ReadErrorSummaryAsync(
+        HttpContent content,
+        CancellationToken timeoutToken,
+        CancellationToken ct)
+    {
+        try
+        {
+            using var reader = new StreamReader(await content.ReadAsStreamAsync(timeoutToken));
+            var buffer = new char[MaxErrorBodyChars];
+            var length = await reader.ReadBlockAsync(buffer.AsMemory(), timeoutToken);
+            using var document = JsonDocument.Parse(new string(buffer, 0, length));
+            var root = document.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("error", out var error))
+            {
+                return SummarizeError(error);
+            }
+
+            return SummarizeError(root);
+        }
+        catch (Exception ex) when (ex is JsonException || IsTransportFailure(ex, ct))
+        {
+            return "No readable structured error body";
+        }
+    }
+
+    private string SummarizeError(JsonElement error)
+    {
+        // Only log known error fields. Providers can also return request or generation data.
+        var summary = string.Join(" | ", new[] { "type", "code", "param", "message" }
+            .Select(field => error.ValueKind == JsonValueKind.Object
+                             && error.TryGetProperty(field, out var value)
+                             && value.ValueKind == JsonValueKind.String
+                ? value.GetString()
+                : null)
+            .Where(value => !string.IsNullOrWhiteSpace(value)));
+
+        if (summary.Length == 0)
+        {
+            return "No structured error details";
+        }
+
+        var redacted = summary.Replace(_settings.ApiKey, "[redacted]", StringComparison.Ordinal);
+        return new string(redacted.Take(MaxErrorSummaryChars)
+            .Select(character => char.IsControl(character) ? ' ' : character)
+            .ToArray());
+    }
+
+    private static bool IsTransportFailure(Exception exception, CancellationToken ct) =>
+        exception is HttpRequestException or IOException or OperationCanceledException
+        && !ct.IsCancellationRequested;
 
     private JsonObject BuildPayload(ChatCompletionRequest request)
     {
@@ -154,55 +260,73 @@ public sealed class OpenAiCompatibleChatClient(
         };
     }
 
-    private static ChatStreamEvent? ParseChunk(string data, ToolCallAccumulator accumulator)
+    private static ChatStreamEvent? ParseChunk(
+        JsonElement root,
+        ToolCallAccumulator accumulator,
+        out bool finished)
     {
-        var chunk = JsonDocument.Parse(data);
-        using (chunk)
+        finished = false;
+        if (!root.TryGetProperty("choices", out var choices)
+            || choices.ValueKind != JsonValueKind.Array
+            || choices.GetArrayLength() == 0)
         {
-            var root = chunk.RootElement;
-
-            if (!root.TryGetProperty("choices", out var choices)
-                || choices.ValueKind != JsonValueKind.Array
-                || choices.GetArrayLength() == 0)
-                return null;
-
-            var choice = choices[0];
-
-            if (!choice.TryGetProperty("delta", out var delta)) return null;
-
-            accumulator.Read(delta);
-
-            if (delta.TryGetProperty("content", out var content)
-                && content.ValueKind == JsonValueKind.String
-                && content.GetString() is { Length: > 0 } text)
-                return new ChatStreamEvent.TextDelta(text);
-
             return null;
         }
-    }
 
-    private static async Task<string?> ReadEventDataAsync(StreamReader reader, CancellationToken ct)
-    {
-        var builder = new StringBuilder();
-
-        while (await reader.ReadLineAsync(ct) is { } line)
+        var choice = choices[0];
+        if (choice.ValueKind != JsonValueKind.Object)
         {
-            if (line.Length == 0)
-            {
-                if (builder.Length > 0) return builder.ToString();
-
-                continue;
-            }
-
-            if (line.StartsWith("data:", StringComparison.Ordinal))
-            {
-                var payload = line[5..].TrimStart();
-                if (builder.Length > 0) builder.Append('\n');
-
-                builder.Append(payload);
-            }
+            throw new JsonException();
         }
 
-        return builder.Length > 0 ? builder.ToString() : null;
+        finished = choice.TryGetProperty("finish_reason", out var finishReason)
+                   && finishReason.ValueKind == JsonValueKind.String;
+        if (!choice.TryGetProperty("delta", out var delta) || delta.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        accumulator.Read(delta);
+
+        return delta.TryGetProperty("content", out var content)
+               && content.ValueKind == JsonValueKind.String
+               && content.GetString() is { Length: > 0 } text
+            ? new ChatStreamEvent.TextDelta(text)
+            : null;
+    }
+
+    private async Task<string?> ReadEventDataAsync(
+        StreamReader reader,
+        CancellationToken timeoutToken,
+        CancellationToken ct)
+    {
+        try
+        {
+            var builder = new StringBuilder();
+            while (await reader.ReadLineAsync(timeoutToken) is { } line)
+            {
+                if (line.Length == 0 && builder.Length > 0)
+                {
+                    return builder.ToString();
+                }
+
+                if (line.StartsWith("data:", StringComparison.Ordinal))
+                {
+                    if (builder.Length > 0)
+                    {
+                        builder.Append('\n');
+                    }
+
+                    builder.Append(line.AsSpan(5).TrimStart());
+                }
+            }
+
+            return builder.Length > 0 ? builder.ToString() : null;
+        }
+        catch (Exception ex) when (IsTransportFailure(ex, ct))
+        {
+            logger.LogWarning("Upstream AI provider stream read failed: {ErrorType}", ex.GetType().Name);
+            throw new AssistantUnavailableException();
+        }
     }
 }

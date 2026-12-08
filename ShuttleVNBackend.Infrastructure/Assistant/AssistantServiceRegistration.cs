@@ -37,7 +37,8 @@ public static class AssistantServiceRegistration
                 "Assistant:ExtraBody must be a JSON object such as {\"reasoning_effort\":\"none\"}.")
             .ValidateOnStart();
 
-        services.AddHttpClient<IChatCompletionClient, OpenAiCompatibleChatClient>();
+        services.AddHttpClient<IChatCompletionClient, OpenAiCompatibleChatClient>(client =>
+            client.Timeout = Timeout.InfiniteTimeSpan);
         services.AddScoped<AssistantChatService>();
         services.AddScoped<IAssistantTool, AnswerFaqTool>();
         services.AddScoped<IAssistantTool, DeclineOutOfScopeTool>();
