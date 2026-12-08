@@ -6,6 +6,7 @@ namespace ShuttleVNBackend.Api;
 public static class AssistantRateLimit
 {
     public const string PolicyName = "assistant";
+    public const string LookupPolicyName = "booking-lookup";
 
     public static IServiceCollection AddAssistantRateLimit(this IServiceCollection services)
     {
@@ -18,6 +19,15 @@ public static class AssistantRateLimit
                     _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = 20,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0
+                    }));
+            options.AddPolicy(LookupPolicyName, context =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = 10,
                         Window = TimeSpan.FromMinutes(1),
                         QueueLimit = 0
                     }));

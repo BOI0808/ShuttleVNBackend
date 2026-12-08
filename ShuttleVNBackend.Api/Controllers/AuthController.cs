@@ -7,6 +7,7 @@ using ShuttleVNBackend.Api.Common;
 using ShuttleVNBackend.Api.DTOs.Common;
 using ShuttleVNBackend.Api.DTOs.Users;
 using ShuttleVNBackend.Api.Extensions;
+using ShuttleVNBackend.Api.Services;
 using ShuttleVNBackend.Application.DTOs.Authentication;
 using ShuttleVNBackend.Application.UseCases.Authentication.Services;
 using ShuttleVNBackend.Application.UseCases.Users.Services;
@@ -18,8 +19,31 @@ namespace ShuttleVNBackend.Api.Controllers;
 public class AuthController(
     AppAuthService appAuthService,
     AccountService accountService,
-    PasswordSetupService passwordSetupService) : ControllerBase
+    PasswordSetupService passwordSetupService,
+    CsrfTokenService csrfTokenService,
+    AvatarService avatarService) : ControllerBase
 {
+    [HttpPost("avatar")]
+    [Authorize]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(AvatarService.MaxSize + 64 * 1024)]
+    public async Task<ActionResult<ApiResponse<AvatarDto>>> UploadAvatar(
+        IFormFile file,
+        CancellationToken ct)
+    {
+        await using var content = file.OpenReadStream();
+        var avatarUrl = await avatarService.UploadAsync(User.GetAccountId(), content, file.FileName, ct);
+        return Ok(ApiResponseFactory.Success(new AvatarDto(avatarUrl)));
+    }
+
+    [HttpDelete("avatar")]
+    [Authorize]
+    public async Task<ActionResult<ApiResponse<AvatarDto>>> DeleteAvatar(CancellationToken ct)
+    {
+        await avatarService.DeleteAsync(User.GetAccountId(), ct);
+        return Ok(ApiResponseFactory.Success(new AvatarDto(null)));
+    }
+
     [HttpPost("register")]
     [AllowAnonymous]
     public async Task<ActionResult<ApiResponse<dynamic>>> Register(
@@ -56,10 +80,14 @@ public class AuthController(
             claims.Add(new Claim("CustomerId", account.Customer.CustomerId.ToString()));
 
         var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+        var principal = new ClaimsPrincipal(identity);
         await HttpContext.SignInAsync(
             CookieAuthenticationDefaults.AuthenticationScheme,
-            new ClaimsPrincipal(identity),
+            principal,
             new AuthenticationProperties { IsPersistent = true });
+
+        HttpContext.User = principal;
+        csrfTokenService.IssueTokens(HttpContext);
 
         return Ok(ApiResponseFactory.Success(AccountDto.FromEntity(account)));
     }
@@ -69,7 +97,17 @@ public class AuthController(
     public async Task<ActionResult<ApiResponse<object>>> Logout()
     {
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
+        csrfTokenService.IssueTokens(HttpContext);
         return NoContent();
+    }
+
+    [HttpGet("csrf-token")]
+    [AllowAnonymous]
+    public ActionResult<ApiResponse<object>> GetCsrfToken()
+    {
+        csrfTokenService.IssueTokens(HttpContext);
+        return Ok(ApiResponseFactory.Success<object>(new { issued = true }));
     }
 
     [HttpPost("issue-code")]

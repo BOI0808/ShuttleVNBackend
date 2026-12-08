@@ -22,7 +22,13 @@ internal sealed class ToolCallAccumulator
 
         foreach (var call in toolCalls.EnumerateArray())
         {
+            if (call.ValueKind != JsonValueKind.Object)
+            {
+                continue;
+            }
+
             var index = call.TryGetProperty("index", out var indexElement)
+                        && indexElement.ValueKind == JsonValueKind.Number
                         && indexElement.TryGetInt32(out var parsed)
                 ? parsed
                 : 0;

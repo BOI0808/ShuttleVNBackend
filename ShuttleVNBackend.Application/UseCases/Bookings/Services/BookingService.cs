@@ -276,10 +276,18 @@ public class BookingService(
         return BookingDto.FromEntity(booking);
     }
 
-    public async Task<BookingDto?> GetBookingByCodeAsync(string code, CancellationToken ct = default)
+    public async Task<PublicBookingLookupDto?> GetBookingByCodeAsync(
+        string code,
+        string? contact,
+        CancellationToken ct = default)
     {
-        var booking = await bookingRepository.GetByCodeAsync(code, null, ct);
-        return booking is null ? null : BookingDto.FromEntity(booking);
+        if (string.IsNullOrWhiteSpace(contact))
+            throw new ValidationException("Phone number or email is required for booking lookup.",
+                new Dictionary<string, string[]> { ["Contact"] = ["Phone number or email is required."] });
+
+        var normalizedCode = code.Trim().ToUpperInvariant();
+        var booking = await bookingRepository.GetByCodeAsync(normalizedCode, contact, ct);
+        return booking is null ? null : PublicBookingLookupDto.FromEntity(booking);
     }
 
     public async Task<PagedResult<BookingDto>> GetOwnBookingsAsync(PageRequest page, CancellationToken ct = default)

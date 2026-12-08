@@ -116,7 +116,7 @@ public class AppAuthService(
         await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
             var existingCode = await verificationCodeRepository.GetActiveAsync(email, type, token);
-            if (existingCode is not null && !existingCode.IsUsed)
+            if (existingCode is not null && !existingCode.IsUsed && existingCode.ExpiresAt > DateTime.UtcNow.AddMinutes(4))
                 throw new ConflictException("Already having an active code");
 
             await verificationCodeRepository.DeleteExistingAsync(email, type);

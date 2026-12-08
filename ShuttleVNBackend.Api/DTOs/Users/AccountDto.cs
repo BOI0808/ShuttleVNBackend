@@ -6,6 +6,7 @@ namespace ShuttleVNBackend.Api.DTOs.Users;
 public class AccountDto
 {
     public Guid AccountId { get; set; }
+    public string? AvatarUrl { get; set; }
     public AccountType AccountType { get; set; }
     public AccountStatus Status { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -19,6 +20,7 @@ public class AccountDto
         return new AccountDto
         {
             AccountId = entity.AccountId,
+            AvatarUrl = entity.AvatarUrl,
             AccountType = entity.AccountType,
             Status = entity.Status,
             CreatedAt = entity.CreatedAt,

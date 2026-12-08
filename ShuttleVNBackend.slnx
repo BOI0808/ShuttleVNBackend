@@ -5,4 +5,5 @@
     <Project Path="ShuttleVNBackend.Infrastructure/ShuttleVNBackend.Infrastructure.csproj"/>
     <Project Path="tests/ShuttleVNBackend.Application.Tests/ShuttleVNBackend.Application.Tests.csproj"/>
     <Project Path="tests/ShuttleVNBackend.Core.Tests/ShuttleVNBackend.Core.Tests.csproj"/>
+    <Project Path="tests/ShuttleVNBackend.Infrastructure.Tests/ShuttleVNBackend.Infrastructure.Tests.csproj"/>
 </Solution>
