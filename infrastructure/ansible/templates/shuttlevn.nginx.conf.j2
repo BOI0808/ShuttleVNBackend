@@ -55,6 +55,9 @@ server {
     }
 
     location /api/ {
+        # Avatar uploads are capped at 2 MiB by AvatarService; the Nginx
+        # default (1m) would reject them with 413 before they reach the API.
+        client_max_body_size 3m;
         proxy_pass http://{{ hostvars['private_ec2'].ansible_host }}:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
