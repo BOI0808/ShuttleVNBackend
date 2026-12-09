@@ -125,6 +125,12 @@ python3 -m venv ~/.ansible-venv
 The `private` play refuses to continue when a key from `.env.example` is missing or
 blank in `api.env`, so a partial environment fails before the container restarts.
 
+### Uploaded avatar files
+
+`avatars` volume (`backend_avatars` on the host) mounts at `/app/uploads/avatars`.
+Survives container recreation and image deploys; lost on `down -v` or instance
+replacement while `AvatarUrl` rows remain. Never add `down -v` to the pipeline.
+
 ### Register the GitHub runners
 
 `runners.yml` is not part of `site.yml`. `.github/workflows/runners.yml` mints a
