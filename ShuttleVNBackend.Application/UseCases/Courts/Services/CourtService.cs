@@ -73,7 +73,7 @@ public class CourtService(
             await unitOfWork.LockCourtAsync(courtId, token);
             if (!Enum.IsDefined(dto.Status))
                 throw new ValidationException(errors: new Dictionary<string, string[]>
-                    { ["Status"] = ["Invalid court status"] });
+                { ["Status"] = ["Invalid court status"] });
 
             var court = await courtRepository.GetByIdAsync(courtId, token)
                         ?? throw new NotFoundException("Court not found");

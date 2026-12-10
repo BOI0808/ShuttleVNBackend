@@ -54,7 +54,7 @@ public sealed class BookingIdempotency(
         if (requireEstablished)
             throw new ValidationException("Request a price preview first to establish the guest booking scope.",
                 new Dictionary<string, string[]>
-                    { ["GuestScope"] = ["Request a price preview first and retain its cookie."] });
+                { ["GuestScope"] = ["Request a price preview first and retain its cookie."] });
 
         var scope = Guid.NewGuid().ToString("N");
         context.Response.Cookies.Append(CookieName,
@@ -176,7 +176,7 @@ public sealed class BookingIdempotency(
     public static string HashRequest(string operation, Guid? bookingId, object normalizedPayload)
     {
         var json = JsonSerializer.Serialize(new
-            { Operation = operation, Target = bookingId, Payload = normalizedPayload });
+        { Operation = operation, Target = bookingId, Payload = normalizedPayload });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
     }
 }

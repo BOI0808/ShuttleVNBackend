@@ -260,11 +260,11 @@ public class BookingService(
         switch (currentUser.ActorType)
         {
             case ActorType.Customer:
-            {
-                var customer = await customerRepository.GetByIdAsync(currentUser.ActorId!.Value, ct);
-                history.CustomerId = customer?.CustomerId;
-                break;
-            }
+                {
+                    var customer = await customerRepository.GetByIdAsync(currentUser.ActorId!.Value, ct);
+                    history.CustomerId = customer?.CustomerId;
+                    break;
+                }
             case ActorType.Employee:
                 history.ChangedByEmployee = currentUser.ActorId;
                 break;

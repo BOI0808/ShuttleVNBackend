@@ -40,10 +40,10 @@ public class ExceptionHandlingMiddleware(
                 context.RequestAborted);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-                                           {
-                                               SqlState: PostgresErrorCodes.ExclusionViolation
+        {
+            SqlState: PostgresErrorCodes.ExclusionViolation
                                                or PostgresErrorCodes.UniqueViolation
-                                           })
+        })
         {
             if (context.Response.HasStarted)
             {
