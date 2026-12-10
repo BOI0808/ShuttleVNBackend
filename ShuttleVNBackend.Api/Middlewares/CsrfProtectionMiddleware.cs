@@ -34,6 +34,11 @@ public sealed class CsrfProtectionMiddleware(
             catch (AntiforgeryValidationException ex)
             {
                 logger.LogWarning(ex, "CSRF validation failed for {Method} {Path}", method, context.Request.Path);
+                // Cookies encrypted with a retired key ring can never validate.
+                // Drop them so the next safe request issues a usable token instead
+                // of leaving the client stuck at 403 until the cookie expires.
+                context.Response.Cookies.Delete(CsrfTokenService.AntiforgeryCookieName);
+                context.Response.Cookies.Delete(CsrfTokenService.RequestCookieName);
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 context.Response.ContentType = "application/json";
                 await context.Response.WriteAsJsonAsync(

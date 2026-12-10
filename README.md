@@ -98,15 +98,17 @@ Assistant__ExtraBody='{}'
 ```
 
 ### 3. Cập nhật Database (Migrations)
-Áp dụng các migration lên PostgreSQL:
+Áp dụng các migration lên PostgreSQL. Có hai DbContext: `ShuttleVnDbContext` (nghiệp vụ) và
+`DataProtectionDbContext` (Data Protection key ring cho cookie auth và CSRF):
 
-* **Windows**: Chạy script tiện ích:
+* **Windows**: Chạy script tiện ích (áp dụng lần lượt cả hai context):
   ```cmd
   database-update.bat
   ```
 * **Hoặc bằng lệnh CLI**:
   ```bash
-  dotnet ef database update --project ShuttleVNBackend.Infrastructure --startup-project ShuttleVNBackend.Api
+  dotnet ef database update --project ShuttleVNBackend.Infrastructure --startup-project ShuttleVNBackend.Api --context ShuttleVnDbContext
+  dotnet ef database update --project ShuttleVNBackend.Infrastructure --startup-project ShuttleVNBackend.Api --context DataProtectionDbContext
   ```
 
 ### 4. Khởi chạy ứng dụng

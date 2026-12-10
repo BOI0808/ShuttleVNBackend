@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
@@ -33,19 +34,30 @@ public static class DependencyInjection
         this IServiceCollection services,
         IConfiguration configuration)
     {
+        var connectionString = configuration.GetConnectionString("DefaultConnection");
+
         services.AddDbContext<ShuttleVnDbContext>((sp, options) =>
         {
-            options.UseNpgsql(configuration.GetConnectionString("DefaultConnection"));
+            options.UseNpgsql(connectionString);
             options.AddInterceptors(sp.GetRequiredService<AuditInterceptor>());
             options.ConfigureWarnings(w => w.Ignore(RelationalEventId.PendingModelChangesWarning));
         });
+
+        // Key ring lives in PostgreSQL because the API runs on hosts with an
+        // ephemeral filesystem (Render); a container-local ring breaks cookies
+        // and antiforgery tokens on every restart or deploy.
+        services.AddDbContext<DataProtectionDbContext>(options => options.UseNpgsql(
+            connectionString,
+            npgsql => npgsql.MigrationsHistoryTable(DataProtectionDbContext.MigrationsHistoryTable)));
 
         services.AddSingleton(TimeProvider.System);
         services.AddEmailService(configuration);
         services.AddAccountSetup(configuration);
         services.AddAssistant(configuration);
         services.AddHostedService<BookingNotificationWorker>();
-        services.AddDataProtection();
+        services.AddDataProtection()
+            .SetApplicationName("ShuttleVNBackend")
+            .PersistKeysToDbContext<DataProtectionDbContext>();
         services.AddHttpContextAccessor();
         services.AddScoped<IBookingIdempotency, BookingIdempotency>();
 

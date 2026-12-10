@@ -44,3 +44,32 @@ Account setup link (non-secret) is configured under `AccountSetup`:
 
 An invalid or empty value is reported when the first setup email is sent; the create/resend request fails and rolls
 back.
+
+## Data Protection key ring
+
+Cookie authentication (`shuttlevn.auth`) and antiforgery tokens are encrypted with the ASP.NET Core Data Protection key
+ring. The ring is stored in PostgreSQL, table `DataProtectionKeys`, through `DataProtectionDbContext`, and the application
+name is pinned to `ShuttleVNBackend`.
+
+Reasons:
+
+- The API runs on hosts with an ephemeral filesystem (Render, containers). A container-local ring is regenerated on every
+  restart or deploy, so retained cookies fail to decrypt: requests return `403` for CSRF, and the auth ticket logs
+  `Unprotect ticket failed`.
+- A ring in the database survives deploys, restarts, and scale-out, and lets multiple instances share the same keys.
+
+The key ring is a durable store, not a cache: Data Protection caches the ring in memory (`KeyRingRefreshPeriod`, 24 hours
+by default), so database access happens on startup and on refresh, not on every cookie decryption.
+
+`DataProtectionDbContext` is separate from `ShuttleVnDbContext` so the framework table stays out of the domain model and
+audit log, and can be migrated alone under its own history table `__DataProtectionMigrationsHistory`. Apply both contexts
+before deploying code that depends on the schema:
+
+```bash
+dotnet ef database update --project ShuttleVNBackend.Infrastructure --startup-project ShuttleVNBackend.Api --context ShuttleVnDbContext
+dotnet ef database update --project ShuttleVNBackend.Infrastructure --startup-project ShuttleVNBackend.Api --context DataProtectionDbContext
+```
+
+Rotating or losing the key ring invalidates all existing cookies. Clients recover automatically: `CsrfProtectionMiddleware`
+deletes rejected antiforgery cookies and the next safe request issues a fresh token pair, and a failed auth ticket only
+means the user signs in again.

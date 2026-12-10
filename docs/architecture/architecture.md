@@ -192,6 +192,7 @@ SeedAdminAccountAsync
   `BookingRescheduleService`, `InvoiceService`, `BookingRequestService`, `AdminBookingService`,
   `QuickLookupService`;
 - `BookingNotificationWorker`, DataProtection, email provider, cấu hình trợ lý.
+- `DataProtectionDbContext` (migration riêng, bảng `DataProtectionKeys`) lưu key ring trong PostgreSQL.
 
 ### 3.4 Endpoint công khai
 
@@ -417,8 +418,9 @@ Quyền kiểm tra phía máy chủ; ẩn nút trên UI không phải là phân 
   `ConnectionStrings__DefaultConnection`, `DefaultAdmin__Password`,
   `EmailService__ApiKey`, `EmailService__Smtp__Username`, `EmailService__Smtp__Password`,
   `Assistant__ApiKey`, `Assistant__BaseUrl`, `Assistant__Model`.
-- Data Protection key ring phải được lưu bền (không dùng ephemeral key trong container tạm) để cookie
-  không bị mất hiệu lực sau khi khởi động lại hoặc khi chạy nhiều instance.
+- Data Protection key ring được lưu bền trong PostgreSQL (`DataProtectionKeys`, `SetApplicationName("ShuttleVNBackend")`)
+  vì API chạy trên host có filesystem tạm (Render, container). Key ring cục bộ trong container làm cookie auth và
+  antiforgery token mất hiệu lực sau mỗi lần restart hoặc deploy.
 - Chạy thử cục bộ: `dotnet run --project ShuttleVNBackend.Api --launch-profile http`; Swagger ở môi trường
   Development; `GET /health` cho health check.
 - `DefaultAdmin` được seed lúc khởi động, chỉ tạo khi chưa có QTV `ACTIVE`.

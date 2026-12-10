@@ -1,15 +1,31 @@
 @echo off
 setlocal
 
-echo Applying migrations...
+echo Applying application migrations...
 
 dotnet ef database update ^
     --project ".\ShuttleVNBackend.Infrastructure" ^
-    --startup-project ".\ShuttleVNBackend.Api"
+    --startup-project ".\ShuttleVNBackend.Api" ^
+    --context ShuttleVnDbContext
 
 if errorlevel 1 (
     echo.
-    echo Applying migrations failed.
+    echo Applying application migrations failed.
+    pause
+    exit /b 1
+)
+
+echo.
+echo Applying data protection key ring migrations...
+
+dotnet ef database update ^
+    --project ".\ShuttleVNBackend.Infrastructure" ^
+    --startup-project ".\ShuttleVNBackend.Api" ^
+    --context DataProtectionDbContext
+
+if errorlevel 1 (
+    echo.
+    echo Applying data protection migrations failed.
     pause
     exit /b 1
 )

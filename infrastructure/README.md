@@ -255,10 +255,13 @@ ssh ubuntu@<private-ip> 'curl -sf http://127.0.0.1:8080/health'
 ```
 
 The API does not apply EF Core migrations at startup. Apply them explicitly before
-or after a deploy that changes the schema:
+or after a deploy that changes the schema. Two contexts exist: the domain model and
+the Data Protection key ring (cookie auth and antiforgery keys survive deploys only
+because they live in PostgreSQL):
 
 ```bash
-dotnet ef database update --project ShuttleVNBackend.Infrastructure --startup-project ShuttleVNBackend.Api
+dotnet ef database update --project ShuttleVNBackend.Infrastructure --startup-project ShuttleVNBackend.Api --context ShuttleVnDbContext
+dotnet ef database update --project ShuttleVNBackend.Infrastructure --startup-project ShuttleVNBackend.Api --context DataProtectionDbContext
 ```
 
 The frontend deploy workflow gates on the `/login` route returning 200; the backend

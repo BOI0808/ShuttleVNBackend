@@ -58,6 +58,7 @@ entity; đối chiếu vật lý như sau.
 | `Audit`                | `Audits`                 |
 | `IdempotencyRequest`   | `IdempotencyRequests`    |
 | `Notification`         | `Notifications`          |
+| `DataProtectionKey`    | `DataProtectionKeys`     |
 
 Cột dùng PascalCase (`BookingId`, `StartTime`, `ChangedByEmployee`), khóa ngoại `FK_<Bảng>_<Bảng>_<Cột>`, chỉ mục
 `IX_<Bảng>_<Cột>`, ràng buộc CHECK do thiết kế đặt tên tường minh (`ck_`).
@@ -66,7 +67,8 @@ Cột dùng PascalCase (`BookingId`, `StartTime`, `ChangedByEmployee`), khóa ng
 
 Thuộc tính `[NoAudit]` loại entity khỏi `AuditInterceptor`: `Audit`, `IdempotencyRequest`, `VerificationCode`,
 `InvoiceDailyCounter`, `BookingPriceSegment`. Ở `UserAccount`, chỉ thuộc tính `PasswordHash` mang `[NoAudit]`; phần còn
-lại của tài khoản vẫn được ghi nhật ký.
+lại của tài khoản vẫn được ghi nhật ký. `DataProtectionKey` không cần `[NoAudit]` vì nằm trong `DataProtectionDbContext`,
+không đi qua `AuditInterceptor` của `ShuttleVnDbContext`.
 
 ### 1.3 Migration hiện hành
 
@@ -90,6 +92,12 @@ Thư mục `ShuttleVNBackend.Infrastructure/Migrations`, áp dụng theo thứ t
 | `20261023120000_ReconcileHistoryInvoiceSchema`            | Đối chiếu schema lịch sử và hóa đơn.                                                                                                                                                                    |
 | `20261027080753_AddReschedulingAndInvoiceLifecycle`       | Người lập `NULL`; enum chuỗi; FK/UNIQUE `ReplacesInvoiceId`; CHECK `ck_invoice_payment_group`, `ck_invoice_refund_group`, `ck_invoice_cancellation_group`.                                              |
 | `20261027122651_AddInvoicePaidAmount`                     | Thêm `Invoices.PaidAmount` + backfill đã duyệt + CHECK `ck_invoice_paid_amount`.                                                                                                                        |
+| `20261207130805_AddAccountAvatar`                         | Thêm `UserAccounts.AvatarUrl`.                                                                                                                                                                          |
+
+Ngoài lịch sử migration của `ShuttleVnDbContext`, `DataProtectionDbContext` có lịch sử riêng trong bảng
+`__DataProtectionMigrationsHistory` với migration `20261210062828_InitialDataProtection`, tạo bảng `DataProtectionKeys`
+(`Id`, `FriendlyName`, `Xml`). Bảng này lưu Data Protection key ring để cookie auth và antiforgery token sống qua
+restart/deploy; nằm ngoài `ShuttleVnDbContext` nên không bị audit và không ảnh hưởng migration nghiệp vụ.
 
 ## 2. Tài khoản và người dùng
 

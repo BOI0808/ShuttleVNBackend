@@ -16,7 +16,9 @@ echo.
 
 dotnet ef migrations add "%MIGRATION_NAME%" ^
     --project ".\ShuttleVNBackend.Infrastructure" ^
-    --startup-project ".\ShuttleVNBackend.Api"
+    --startup-project ".\ShuttleVNBackend.Api" ^
+    --context ShuttleVnDbContext ^
+    --output-dir "Migrations"
 
 if errorlevel 1 (
     echo.
