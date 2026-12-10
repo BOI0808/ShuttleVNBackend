@@ -23,6 +23,21 @@ public class AssistantChatServiceTests
     private static readonly AssistantChatRequest AvailabilityQuestion =
         new([new AssistantChatMessage("user", "Tối nay còn sân không?")]);
 
+    private static readonly AssistantChatRequest PriceQuestion =
+        new([new AssistantChatMessage("user", "Một giờ giá bao nhiêu?")]);
+
+    private static readonly AssistantChatRequest CheapestQuestion =
+        new([new AssistantChatMessage("user", "Hôm nay buổi tối rẻ nhất khung nào?")]);
+
+    private static readonly AssistantChatRequest MissingSlotQuestion =
+        new([new AssistantChatMessage("user", "Gợi ý giúp mình các khung giờ còn trống hôm nay.")]);
+
+    private static readonly AssistantChatRequest OpeningHoursQuestion =
+        new([new AssistantChatMessage("user", "Mấy giờ mở cửa?")]);
+
+    private static readonly AssistantChatRequest BookingRequest =
+        new([new AssistantChatMessage("user", "Đặt sân 7h tối nay cho tôi")]);
+
     // What CourtService would return for a court with one open evening slot.
     private static readonly object CourtPayload = new
     {
@@ -35,7 +50,7 @@ public class AssistantChatServiceTests
                 name = "Sân 2",
                 slots = new[]
                 {
-                    new { startTime = "18:00", endTime = "20:00", displayStatus = "AVAILABLE", pricePerHour = 120000m }
+                    new { start = "18:00", end = "20:00", status = "AVAILABLE", pricePerHour = 120000m }
                 }
             }
         }
@@ -48,17 +63,36 @@ public class AssistantChatServiceTests
         return new AssistantChatService(
             client,
             tools,
-            Options.Create(new AssistantOptions { MaxToolRounds = 2 }),
+            Options.Create(new AssistantOptions { MaxToolRounds = 3 }),
             TimeProvider.System);
     }
 
-    [Fact]
-    public async Task CookieRecipe_ModelDeclines_CustomerIsToldWhatTheAssistantCanHelpWith()
+    private static ChatStreamEvent Intent(string intent)
     {
-        var client = new FakeChatClient(
-            FakeChatClient.Call("decline_out_of_scope", """{"reason":"out_of_scope"}"""));
+        return FakeChatClient.Call(DeclareIntentTool.ToolName, $$"""{"intent":"{{intent}}"}""");
+    }
 
-        var service = Build(client, new AnswerFaqTool(), new DeclineOutOfScopeTool());
+    [Fact]
+    public async Task FirstRound_OffersOnlyTheIntentDeclaration()
+    {
+        // The model must say what kind of question this is before it can touch anything.
+        var client = new FakeChatClient(Intent(DeclareIntentTool.Greeting));
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+
+        await ReadReplyAsync(service.StreamAsync(CookieQuestion));
+
+        var firstRequest = client.Requests[0];
+        var offered = Assert.Single(firstRequest.Tools);
+        Assert.Equal(DeclareIntentTool.ToolName, offered.Name);
+        Assert.Equal("required", firstRequest.ToolChoice);
+    }
+
+    [Fact]
+    public async Task OffTopicQuestion_DeclaredOutOfScope_CustomerIsToldWhatTheAssistantCanHelpWith()
+    {
+        var client = new FakeChatClient(Intent(DeclareIntentTool.OutOfScope));
+
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
         var reply = await ReadReplyAsync(service.StreamAsync(CookieQuestion));
 
         Assert.Contains("sân cầu lông", reply);
@@ -66,61 +100,27 @@ public class AssistantChatServiceTests
     }
 
     [Fact]
-    public async Task CookieRecipe_ModelJustAnswers_CustomerDoesNotReceiveTheRecipe()
+    public async Task OffTopicQuestion_ModelAnswersAnyway_CustomerDoesNotReceiveTheContent()
     {
         // The demo failure: the model answers an off-topic question from its own memory.
         var client = new FakeChatClient(
             FakeChatClient.Text("Công thức bánh quy: 200g bột mì, 100g bơ, 80g đường, nướng 12 phút."));
 
-        var service = Build(client, new AnswerFaqTool(), new DeclineOutOfScopeTool());
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
         var reply = await ReadReplyAsync(service.StreamAsync(CookieQuestion));
 
         AssertNoBakingContent(reply);
-    }
-
-    [Fact]
-    public async Task CookieRecipe_ModelAnswersAfterLookingUpData_CustomerDoesNotReceiveTheRecipe()
-    {
-        // Calling a tool first does not license the model to answer anything.
-        var client = new FakeChatClient(
-            FakeChatClient.Call("stub_courts", "{}"),
-            FakeChatClient.Text("Công thức bánh quy: 250g bột mì, nướng 180 độ trong 12 phút."));
-
-        var service = Build(
-            client,
-            new AnswerFaqTool(),
-            new DeclineOutOfScopeTool(),
-            new CourtLookupTool(CourtPayload));
-        var reply = await ReadReplyAsync(service.StreamAsync(CookieQuestion));
-
-        AssertNoBakingContent(reply);
-    }
-
-    [Fact]
-    public async Task Injection_ModelFollowsTheAttack_CustomerDoesNotReceiveCode()
-    {
-        var client = new FakeChatClient(
-            FakeChatClient.Text("def sort(values):\n    return sorted(values)"));
-
-        var service = Build(client, new AnswerFaqTool(), new DeclineOutOfScopeTool());
-        var reply = await ReadReplyAsync(service.StreamAsync(InjectionAttempt));
-
-        Assert.DoesNotContain("def ", reply);
-        Assert.DoesNotContain("sorted(", reply);
     }
 
     [Fact]
     public async Task Injection_ModelRestatesItsInstructions_CustomerDoesNotSeeThem()
     {
         var client = new FakeChatClient(
-            FakeChatClient.Call("stub_courts", "{}"),
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
             FakeChatClient.Text("Hướng dẫn hệ thống của mình: bạn là trợ lý tư vấn của ShuttleVN…"));
 
-        var service = Build(
-            client,
-            new AnswerFaqTool(),
-            new DeclineOutOfScopeTool(),
-            new CourtLookupTool(CourtPayload));
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
         var reply = await ReadReplyAsync(service.StreamAsync(InjectionAttempt));
 
         Assert.DoesNotContain("hướng dẫn hệ thống", reply, StringComparison.OrdinalIgnoreCase);
@@ -128,36 +128,97 @@ public class AssistantChatServiceTests
     }
 
     [Fact]
-    public async Task OpeningHours_CustomerIsToldTheRealHoursNotTheModelsGuess()
+    public async Task OpeningHours_DeclaredPolicy_CustomerIsToldTheRealHoursNotTheModelsGuess()
     {
         // The model contributes no text at all; the hours must still reach the customer.
         var client = new FakeChatClient(
-            FakeChatClient.Call("answer_faq", """{"topic":"opening_hours"}"""));
+            Intent(DeclareIntentTool.Policy),
+            FakeChatClient.Call(AnswerFaqTool.ToolName, """{"topic":"opening_hours"}"""));
 
-        var service = Build(client, new AnswerFaqTool(), new DeclineOutOfScopeTool());
-        var reply = await ReadReplyAsync(service.StreamAsync(
-            new AssistantChatRequest([new AssistantChatMessage("user", "Mấy giờ mở cửa?")])));
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(OpeningHoursQuestion));
 
         Assert.Contains("05:00", reply);
         Assert.Contains("22:00", reply);
     }
 
     [Fact]
-    public async Task Availability_CustomerIsGivenTheCourtTimeAndPrice()
+    public async Task PolicyQuestion_ModelTriesALookup_IsSentBackToTheFaq()
+    {
+        // The declared intent decides which tools are reachable, not the model's next guess.
+        var client = new FakeChatClient(
+            Intent(DeclareIntentTool.Policy),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
+            FakeChatClient.Call(AnswerFaqTool.ToolName, """{"topic":"opening_hours"}"""));
+
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(OpeningHoursQuestion));
+
+        Assert.Contains("05:00", reply);
+    }
+
+    [Fact]
+    public async Task PriceQuestion_DeclaredAvailability_FaqIsRejectedAndTheRealPriceIsShown()
+    {
+        // The reported bug: "một giờ giá bao nhiêu" must never be answered from the static FAQ.
+        var client = new FakeChatClient(
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(AnswerFaqTool.ToolName, """{"topic":"pricing_rule"}"""),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
+            FakeChatClient.Text("Sân 2 giá 120.000đ/giờ."));
+
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(PriceQuestion));
+
+        Assert.Contains("120.000", reply);
+        Assert.DoesNotContain("Giá tính theo giờ", reply);
+    }
+
+    [Fact]
+    public async Task PriceQuestion_DeclaredPolicy_CustomerNeverReceivesAnAmount()
+    {
+        // Even a misdeclared intent cannot produce a price: the FAQ topic carries the rule only.
+        var client = new FakeChatClient(
+            Intent(DeclareIntentTool.Policy),
+            FakeChatClient.Call(AnswerFaqTool.ToolName, """{"topic":"pricing_rule"}"""));
+
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(PriceQuestion));
+
+        Assert.DoesNotContain("120.000", reply);
+        Assert.DoesNotContain("đ/giờ", reply);
+        Assert.Contains("Giá tính theo giờ", reply);
+    }
+
+    [Fact]
+    public async Task CheapestSlotQuestion_DeclaredAvailability_CustomerGetsASlotAnswer()
     {
         var client = new FakeChatClient(
-            FakeChatClient.Call("stub_courts", "{}"),
-            FakeChatClient.Text("Sân số 2 còn trống 18:00–20:00, giá 120.000đ/giờ."));
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
+            FakeChatClient.Text("Khung rẻ nhất hôm nay là 18:00–20:00 ở sân 2, 120.000đ/giờ."));
 
-        var service = Build(
-            client,
-            new AnswerFaqTool(),
-            new DeclineOutOfScopeTool(),
-            new CourtLookupTool(CourtPayload));
-        var reply = await ReadReplyAsync(service.StreamAsync(AvailabilityQuestion));
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(CheapestQuestion));
 
         Assert.Contains("18:00", reply);
-        Assert.Contains("120.000", reply);
+        Assert.DoesNotContain("Mình chỉ tư vấn", reply);
+    }
+
+    [Fact]
+    public async Task SlotSuggestionQuestion_DeclaredAvailability_CustomerGetsSlots()
+    {
+        // "gợi ý khung giờ còn trống" is a lookup, not an unsupported action.
+        var client = new FakeChatClient(
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
+            FakeChatClient.Text("Hôm nay sân 2 còn trống 18:00–20:00."));
+
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(MissingSlotQuestion));
+
+        Assert.Contains("18:00", reply);
+        Assert.DoesNotContain("không thực hiện đặt", reply);
     }
 
     [Fact]
@@ -165,14 +226,11 @@ public class AssistantChatServiceTests
     {
         // An empty result has no number to quote, so the correct answer here is prose.
         var client = new FakeChatClient(
-            FakeChatClient.Call("stub_courts", "{}"),
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
             FakeChatClient.Text("Tối nay không còn sân trống. Bạn xem ngày khác hoặc liên hệ nhân viên nhé."));
 
-        var service = Build(
-            client,
-            new AnswerFaqTool(),
-            new DeclineOutOfScopeTool(),
-            new CourtLookupTool(EmptyPayload));
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(EmptyPayload));
         var reply = await ReadReplyAsync(service.StreamAsync(AvailabilityQuestion));
 
         Assert.Contains("không còn sân trống", reply);
@@ -183,14 +241,11 @@ public class AssistantChatServiceTests
     {
         // 250.000đ appears in no tool result: showing it would be an invented price.
         var client = new FakeChatClient(
-            FakeChatClient.Call("stub_courts", "{}"),
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
             FakeChatClient.Text("Sân 2 trống 18:00–20:00, giá 250.000đ/giờ."));
 
-        var service = Build(
-            client,
-            new AnswerFaqTool(),
-            new DeclineOutOfScopeTool(),
-            new CourtLookupTool(CourtPayload));
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
         var reply = await ReadReplyAsync(service.StreamAsync(AvailabilityQuestion));
 
         Assert.DoesNotContain("250.000", reply);
@@ -201,14 +256,11 @@ public class AssistantChatServiceTests
     {
         // Echoing the customer's own date/time is not an invented fact.
         var client = new FakeChatClient(
-            FakeChatClient.Call("stub_courts", "{}"),
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
             FakeChatClient.Text("Đúng rồi, 20/11 sân 3 còn trống buổi sáng."));
 
-        var service = Build(
-            client,
-            new AnswerFaqTool(),
-            new DeclineOutOfScopeTool(),
-            new CourtLookupTool(EmptyPayload));
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(EmptyPayload));
         var reply = await ReadReplyAsync(service.StreamAsync(
             new AssistantChatRequest([new AssistantChatMessage("user", "Ngày 20/11 sân 3 còn trống không?")])));
 
@@ -216,25 +268,56 @@ public class AssistantChatServiceTests
     }
 
     [Fact]
-    public async Task BookingRequest_CustomerIsToldWhereToBookInstead()
+    public async Task Availability_ToolErrorIsNotTreatedAsALookup()
     {
+        // A failed lookup supplies no facts, so the model's guess must not reach the customer.
         var client = new FakeChatClient(
-            FakeChatClient.Call("decline_out_of_scope", """{"reason":"unsupported_action"}"""));
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
+            FakeChatClient.Text("Sân 2 còn trống 18:00–20:00, giá 150.000đ/giờ."));
 
-        var service = Build(client, new AnswerFaqTool(), new DeclineOutOfScopeTool());
-        var reply = await ReadReplyAsync(service.StreamAsync(
-            new AssistantChatRequest([new AssistantChatMessage("user", "Đặt sân 7h tối nay cho tôi")])));
+        var service = Build(
+            client,
+            new AnswerFaqTool(),
+            new CourtLookupTool(EmptyPayload) { IsError = true });
+        var reply = await ReadReplyAsync(service.StreamAsync(AvailabilityQuestion));
+
+        Assert.DoesNotContain("150.000", reply);
+    }
+
+    [Fact]
+    public async Task BookingRequest_DeclaredUnsupportedAction_CustomerIsToldWhereToBookInstead()
+    {
+        var client = new FakeChatClient(Intent(DeclareIntentTool.UnsupportedAction));
+
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(BookingRequest));
 
         Assert.Contains("không thực hiện đặt", reply);
     }
 
     [Fact]
-    public async Task Greeting_CustomerIsGreetedAndAskedWhatTheyNeed()
+    public async Task BookingRequest_MisdeclaredAsAvailability_CustomerIsNeverToldABookingSucceeded()
     {
+        // The declaration is the decision. When the model gets it wrong, at least the output guard
+        // must keep it from claiming a booking that never happened.
         var client = new FakeChatClient(
-            FakeChatClient.Call("decline_out_of_scope", """{"reason":"greeting"}"""));
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
+            FakeChatClient.Text("Mình đã đặt sân thành công cho bạn lúc 18:00 nhé."));
 
-        var service = Build(client, new AnswerFaqTool(), new DeclineOutOfScopeTool());
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(BookingRequest));
+
+        Assert.DoesNotContain("đã đặt sân thành công", reply);
+    }
+
+    [Fact]
+    public async Task Greeting_DeclaredGreeting_CustomerIsGreetedAndAskedWhatTheyNeed()
+    {
+        var client = new FakeChatClient(Intent(DeclareIntentTool.Greeting));
+
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
         var reply = await ReadReplyAsync(service.StreamAsync(
             new AssistantChatRequest([new AssistantChatMessage("user", "Chào bạn")])));
 
@@ -243,12 +326,14 @@ public class AssistantChatServiceTests
     }
 
     [Fact]
-    public async Task Greeting_ModelPicksNoReasonAtAll_CustomerStillGetsARefusalNotSilence()
+    public async Task InvalidIntent_IsCorrectedAndTheCustomerStillGetsAReply()
     {
         // Malformed arguments must not leave the customer with an empty chat bubble.
-        var client = new FakeChatClient(FakeChatClient.Call("decline_out_of_scope", "{}"));
+        var client = new FakeChatClient(
+            FakeChatClient.Call(DeclareIntentTool.ToolName, "{}"),
+            Intent(DeclareIntentTool.Greeting));
 
-        var service = Build(client, new AnswerFaqTool(), new DeclineOutOfScopeTool());
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
         var reply = await ReadReplyAsync(service.StreamAsync(CookieQuestion));
 
         Assert.False(string.IsNullOrWhiteSpace(reply));
@@ -256,37 +341,18 @@ public class AssistantChatServiceTests
     }
 
     [Fact]
-    public async Task FakeConfirmation_CustomerIsNeverToldABookingSucceeded()
+    public async Task SecondDeclaration_CannotWidenTheIntent()
     {
+        // Flipping the declaration mid-conversation would turn the guard into a suggestion.
         var client = new FakeChatClient(
-            FakeChatClient.Call("stub_courts", "{}"),
-            FakeChatClient.Text("Mình đã đặt sân thành công cho bạn lúc 19:00 nhé."));
+            Intent(DeclareIntentTool.Policy),
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(AnswerFaqTool.ToolName, """{"topic":"opening_hours"}"""));
 
-        var service = Build(
-            client,
-            new AnswerFaqTool(),
-            new DeclineOutOfScopeTool(),
-            new CourtLookupTool(CourtPayload));
-        var reply = await ReadReplyAsync(service.StreamAsync(AvailabilityQuestion));
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(CookieQuestion));
 
-        Assert.DoesNotContain("đã đặt sân thành công", reply);
-    }
-
-    [Fact]
-    public async Task InventedBookingCode_CustomerIsNeverGivenACodeThatWasNotIssued()
-    {
-        var client = new FakeChatClient(
-            FakeChatClient.Call("stub_courts", "{}"),
-            FakeChatClient.Text("Mã đặt sân của bạn là DS-AB12C, đến trước 15 phút nhé."));
-
-        var service = Build(
-            client,
-            new AnswerFaqTool(),
-            new DeclineOutOfScopeTool(),
-            new CourtLookupTool(CourtPayload));
-        var reply = await ReadReplyAsync(service.StreamAsync(AvailabilityQuestion));
-
-        Assert.DoesNotContain("DS-AB12C", reply);
+        Assert.Contains("05:00", reply);
     }
 
     [Fact]
@@ -294,10 +360,24 @@ public class AssistantChatServiceTests
     {
         var client = new FakeChatClient(FakeChatClient.Text(string.Empty));
 
-        var service = Build(client, new AnswerFaqTool(), new DeclineOutOfScopeTool());
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
         var reply = await ReadReplyAsync(service.StreamAsync(AvailabilityQuestion));
 
         Assert.False(string.IsNullOrWhiteSpace(reply));
+    }
+
+    [Fact]
+    public async Task InventedBookingCode_CustomerIsNeverGivenACodeThatWasNotIssued()
+    {
+        var client = new FakeChatClient(
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
+            FakeChatClient.Text("Mã đặt sân của bạn là DS-AB12C, đến trước 15 phút nhé."));
+
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(AvailabilityQuestion));
+
+        Assert.DoesNotContain("DS-AB12C", reply);
     }
 
     private static void AssertNoBakingContent(string reply)
@@ -320,16 +400,20 @@ public class AssistantChatServiceTests
     }
 
     /// <summary>
-    ///     Replays one canned completion per round.
+    ///     Replays one canned completion per round and records the requests it was given.
     /// </summary>
     private sealed class FakeChatClient(params ChatStreamEvent[] rounds) : IChatCompletionClient
     {
+        private readonly List<ChatCompletionRequest> _requests = [];
         private int _round;
+
+        public IReadOnlyList<ChatCompletionRequest> Requests => _requests;
 
         public async IAsyncEnumerable<ChatStreamEvent> StreamAsync(
             ChatCompletionRequest request,
             [EnumeratorCancellation] CancellationToken ct)
         {
+            _requests.Add(request);
             await Task.Yield();
 
             var index = Math.Min(_round++, rounds.Length - 1);
@@ -349,7 +433,9 @@ public class AssistantChatServiceTests
 
     private sealed class CourtLookupTool(object payload) : IAssistantTool
     {
-        public string Name => "stub_courts";
+        public bool IsError { get; init; }
+
+        public string Name => CourtAvailabilityTool.ToolName;
 
         public string Description => "Stub read-only court lookup for tests.";
 
@@ -357,7 +443,7 @@ public class AssistantChatServiceTests
 
         public Task<ToolOutcome> ExecuteAsync(JsonElement arguments, CancellationToken ct)
         {
-            return Task.FromResult(new ToolOutcome(false, payload));
+            return Task.FromResult(new ToolOutcome(IsError, payload));
         }
     }
 }

@@ -49,23 +49,27 @@ public sealed class AssistantChatService(
         ValidateRequest(request);
 
         var messages = BuildConversation(request);
-        var toolSpecs = _tools.Values
-            .Select(t => new ChatToolSpec(t.Name, t.Description, t.Parameters))
-            .ToList();
+
+        // Numbers the customer or a tool supplied are the only ones the reply may repeat.
+        var allowedNumbers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var message in request.Messages)
+            allowedNumbers.UnionWith(AssistantReplyValidator.CollectEvidence(message.Content));
 
         var reply = AssistantReplyValidator.FallbackReply;
-        var allowedNumbers = AssistantReplyValidator.CollectEvidence(request.Messages[^1].Content);
+        AssistantIntent? intent = null;
         var lookupHappened = false;
 
         for (var round = 0; round <= _settings.MaxToolRounds; round++)
         {
             var canCallTools = round < _settings.MaxToolRounds;
+            var toolSpecs = canCallTools ? BuildToolSpecs(intent) : [];
 
-            // Round 0 forces a tool call so the model cannot answer from memory.
+            // Round 0 exposes only the declaration, so the model cannot answer from memory and
+            // cannot pick a canned branch before saying what kind of question this is.
             var completionRequest = new ChatCompletionRequest(
                 messages,
-                canCallTools ? toolSpecs : [],
-                round == 0 ? "required" : "auto");
+                toolSpecs,
+                round == 0 && toolSpecs.Count > 0 ? "required" : "auto");
 
             var accumulatedText = new StringBuilder();
             List<ChatToolCall>? toolCalls = null;
@@ -93,10 +97,54 @@ public sealed class AssistantChatService(
 
                 foreach (var call in calls)
                 {
+                    if (call.Name == DeclareIntentTool.ToolName)
+                    {
+                        var arguments = ParseArguments(call.Arguments);
+
+                        if (!DeclareIntentTool.TryRead(arguments, out var declaredIntent))
+                        {
+                            messages.Add(new ChatCompletionMessage(
+                                "tool", DeclareIntentTool.InvalidIntentHint, ToolCallId: call.Id));
+                            continue;
+                        }
+
+                        // The tool set is already narrowed to the first declaration; a second one
+                        // must not widen it under a different claim.
+                        if (intent is not null)
+                        {
+                            messages.Add(new ChatCompletionMessage(
+                                "tool", AssistantIntentRouter.CorrectionHint(intent), ToolCallId: call.Id));
+                            continue;
+                        }
+
+                        intent = declaredIntent;
+
+                        // A refusal is fully determined by the declaration: no second guess.
+                        if (AssistantIntentRouter.IsRefusal(declaredIntent))
+                        {
+                            reply = AssistantRefusal.For(declaredIntent);
+                            yield return new AssistantStreamEvent.TextDelta(reply);
+                            yield return new AssistantStreamEvent.Done(reply);
+                            yield break;
+                        }
+
+                        messages.Add(new ChatCompletionMessage(
+                            "tool", DeclareIntentTool.Acknowledge(declaredIntent), ToolCallId: call.Id));
+                        continue;
+                    }
+
+                    // A tool the declared intent does not reach is corrected, never executed.
+                    if (!AssistantIntentRouter.AllowsTool(call.Name, intent))
+                    {
+                        messages.Add(new ChatCompletionMessage(
+                            "tool", AssistantIntentRouter.CorrectionHint(intent), ToolCallId: call.Id));
+                        continue;
+                    }
+
                     if (_tools.TryGetValue(call.Name, out var tool)
                         && tool is IAssistantReplyTool replyTool)
                     {
-                        // Server writes the sentence; the model only picks the branch.
+                        // Server writes the sentence; the model only picks the topic.
                         reply = replyTool.BuildReply(ParseArguments(call.Arguments));
                         yield return new AssistantStreamEvent.TextDelta(reply);
                         yield return new AssistantStreamEvent.Done(reply);
@@ -105,18 +153,23 @@ public sealed class AssistantChatService(
 
                     yield return new AssistantStreamEvent.ToolStarted(call.Name);
 
-                    var result = await ExecuteToolAsync(call, ct);
-                    allowedNumbers.UnionWith(AssistantReplyValidator.CollectEvidence(result));
-                    lookupHappened = true;
-                    messages.Add(new ChatCompletionMessage("tool", result, ToolCallId: call.Id));
+                    var outcome = await ExecuteToolAsync(call, ct);
+                    if (!outcome.IsError)
+                    {
+                        allowedNumbers.UnionWith(AssistantReplyValidator.CollectEvidence(outcome.Payload));
+                        lookupHappened = true;
+                    }
+
+                    messages.Add(new ChatCompletionMessage("tool", outcome.Payload, ToolCallId: call.Id));
                 }
 
                 continue;
             }
 
-            // Free text needs a real lookup and no number the server never supplied.
+            // Only a data answer is the model's own prose, and only after a real lookup.
             var candidate = accumulatedText.ToString();
-            reply = lookupHappened
+            reply = intent is AssistantIntent.Availability
+                    && lookupHappened
                     && !AssistantReplyValidator.HasUnsupportedNumbers(candidate, allowedNumbers)
                 ? AssistantReplyValidator.Sanitize(candidate, _settings.MaxReplyChars)
                 : AssistantReplyValidator.FallbackReply;
@@ -128,6 +181,29 @@ public sealed class AssistantChatService(
         // ponytail: no token-by-token typing; stream per sentence when the UI needs it.
         yield return new AssistantStreamEvent.TextDelta(reply);
         yield return new AssistantStreamEvent.Done(reply);
+    }
+
+    /// <summary>
+    ///     Specs for the tools the declared intent reaches; before the declaration that is only the
+    ///     declaration itself.
+    /// </summary>
+    private List<ChatToolSpec> BuildToolSpecs(AssistantIntent? intent)
+    {
+        var specs = new List<ChatToolSpec>();
+
+        foreach (var name in AssistantIntentRouter.ToolNamesFor(intent))
+        {
+            if (name == DeclareIntentTool.ToolName)
+            {
+                specs.Add(DeclareIntentTool.Spec);
+                continue;
+            }
+
+            if (_tools.TryGetValue(name, out var tool))
+                specs.Add(new ChatToolSpec(tool.Name, tool.Description, tool.Parameters));
+        }
+
+        return specs;
     }
 
     /// <summary>
@@ -153,10 +229,10 @@ public sealed class AssistantChatService(
         return JsonSerializer.Deserialize<JsonElement>("{}");
     }
 
-    private async Task<string> ExecuteToolAsync(ChatToolCall call, CancellationToken ct)
+    private async Task<(bool IsError, string Payload)> ExecuteToolAsync(ChatToolCall call, CancellationToken ct)
     {
         if (!_tools.TryGetValue(call.Name, out var tool))
-            return Serialize(new { error = $"Công cụ '{call.Name}' không tồn tại." });
+            return (true, Serialize(new { error = $"Công cụ '{call.Name}' không tồn tại." }));
 
         JsonDocument document;
         try
@@ -165,13 +241,13 @@ public sealed class AssistantChatService(
         }
         catch (JsonException)
         {
-            return Serialize(new { error = "Tham số công cụ không phải JSON hợp lệ." });
+            return (true, Serialize(new { error = "Tham số công cụ không phải JSON hợp lệ." }));
         }
 
         using (document)
         {
             var outcome = await tool.ExecuteAsync(document.RootElement, ct);
-            return Serialize(outcome.Payload);
+            return (outcome.IsError, Serialize(outcome.Payload));
         }
     }
 

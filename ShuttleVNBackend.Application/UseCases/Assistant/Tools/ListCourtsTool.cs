@@ -6,6 +6,8 @@ namespace ShuttleVNBackend.Application.UseCases.Assistant.Tools;
 
 public sealed class ListCourtsTool(CourtService courtService) : IAssistantTool
 {
+    public const string ToolName = "list_courts";
+
     private static readonly object Schema = new
     {
         type = "object",
@@ -13,7 +15,7 @@ public sealed class ListCourtsTool(CourtService courtService) : IAssistantTool
         additionalProperties = false
     };
 
-    public string Name => "list_courts";
+    public string Name => ToolName;
 
     public string Description =>
         "Liệt kê các sân cầu lông đang sử dụng kèm tên, mô tả và trạng thái.";

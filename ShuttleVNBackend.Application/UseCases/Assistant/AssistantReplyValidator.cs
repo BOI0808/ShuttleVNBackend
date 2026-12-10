@@ -8,8 +8,8 @@ namespace ShuttleVNBackend.Application.UseCases.Assistant;
 public static partial class AssistantReplyValidator
 {
     public const string FallbackReply =
-        "Mình chỉ tư vấn, không thực hiện đặt, hủy hay thanh toán. " +
-        "Bạn dùng màn Đặt sân trên website hoặc liên hệ nhân viên để được hỗ trợ.";
+        "Mình chưa có thông tin chính xác cho câu hỏi này. " +
+        "Bạn thử hỏi rõ hơn về sân, khung giờ trống hoặc giá, hoặc liên hệ nhân viên ShuttleVN để được hỗ trợ.";
 
     private const int MinimumComparableDigits = 3;
 

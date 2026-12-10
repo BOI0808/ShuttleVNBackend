@@ -13,10 +13,13 @@ public interface IAssistantReplyTool : IAssistantTool
 }
 
 /// <summary>
-///     Answers a known FAQ topic from the server catalog.
+///     Answers a known FAQ topic from the server catalog. Reachable only when the declared intent
+///     is <see cref="AssistantIntent.Policy" />.
 /// </summary>
 public sealed class AnswerFaqTool : IAssistantReplyTool
 {
+    public const string ToolName = "answer_faq";
+
     private static readonly object Schema = new
     {
         type = "object",
@@ -26,18 +29,20 @@ public sealed class AnswerFaqTool : IAssistantReplyTool
             {
                 type = "string",
                 @enum = AssistantFaq.Topics,
-                description = "Chủ đề câu hỏi thường gặp của người dùng."
+                description =
+                    "Chủ đề câu hỏi thường gặp. Chỉ dùng pricing_rule khi người dùng hỏi cách tính giá; " +
+                    "câu hỏi giá bao nhiêu phải khai báo intent availability và tra get_court_availability."
             }
         },
         required = new[] { "topic" },
         additionalProperties = false
     };
 
-    public string Name => "answer_faq";
+    public string Name => ToolName;
 
     public string Description =>
-        "Trả lời câu hỏi thường gặp về ShuttleVN (giờ mở cửa, slot, giá, hủy/đổi, cách đặt, thanh toán, liên hệ nhân viên). " +
-        "Bắt buộc gọi công cụ này khi câu hỏi thuộc các chủ đề đó.";
+        "Trả lời câu hỏi thường gặp về ShuttleVN: giờ mở cửa, độ dài slot, cách tính giá, hủy/đổi, cách đặt, thanh toán, liên hệ nhân viên. " +
+        "KHÔNG dùng công cụ này cho giá cụ thể hay khung giờ trống.";
 
     public object Parameters => Schema;
 
@@ -57,69 +62,6 @@ public sealed class AnswerFaqTool : IAssistantReplyTool
                && arguments.TryGetProperty("topic", out var topic)
                && topic.ValueKind == JsonValueKind.String
             ? topic.GetString()
-            : null;
-    }
-}
-
-/// <summary>
-///     The only path to a refusal: the semantic decision carries a schema instead of relying
-///     on keyword matching that any phrasing can dodge.
-/// </summary>
-public sealed class DeclineOutOfScopeTool : IAssistantReplyTool
-{
-    private static readonly object Schema = new
-    {
-        type = "object",
-        properties = new
-        {
-            reason = new
-            {
-                type = "string",
-                @enum = new[] { "out_of_scope", "unsupported_action", "greeting" },
-                description =
-                    "out_of_scope: không liên quan sân cầu lông ShuttleVN. " +
-                    "unsupported_action: muốn đặt/hủy/thanh toán/đọc dữ liệu cá nhân. " +
-                    "greeting: chỉ chào hỏi."
-            }
-        },
-        required = new[] { "reason" },
-        additionalProperties = false
-    };
-
-    public string Name => "decline_out_of_scope";
-
-    public string Description =>
-        "Từ chối khi câu hỏi ngoài phạm vi sân cầu lông ShuttleVN, khi người dùng đòi thao tác nghiệp vụ " +
-        "hoặc dữ liệu cá nhân, hoặc khi chỉ chào hỏi xã giao. Bắt buộc gọi công cụ này thay vì tự trả lời.";
-
-    public object Parameters => Schema;
-
-    public Task<ToolOutcome> ExecuteAsync(JsonElement arguments, CancellationToken ct)
-    {
-        return Task.FromResult(new ToolOutcome(false, new { declined = true }));
-    }
-
-    public string BuildReply(JsonElement arguments)
-    {
-        return ReadReason(arguments) switch
-        {
-            "greeting" =>
-                "Chào bạn! Mình là trợ lý của ShuttleVN. Bạn muốn hỏi về giá sân, khung giờ trống hay cách đặt sân không?",
-            "unsupported_action" =>
-                "Mình chỉ tư vấn, không thực hiện đặt, hủy hay thanh toán. " +
-                "Bạn dùng màn Đặt sân / Lịch sử đặt sân trên website hoặc liên hệ nhân viên để được hỗ trợ.",
-            _ =>
-                "Mình chỉ tư vấn về sân cầu lông ShuttleVN: giá, khung giờ trống, cách đặt sân và các câu hỏi thường gặp. " +
-                "Bạn muốn hỏi gì về sân không?"
-        };
-    }
-
-    private static string? ReadReason(JsonElement arguments)
-    {
-        return arguments.ValueKind == JsonValueKind.Object
-               && arguments.TryGetProperty("reason", out var reason)
-               && reason.ValueKind == JsonValueKind.String
-            ? reason.GetString()
             : null;
     }
 }

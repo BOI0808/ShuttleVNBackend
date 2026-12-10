@@ -13,6 +13,8 @@ public sealed class CourtAvailabilityTool(
     TimeProvider clock,
     IOptions<AssistantOptions> options) : IAssistantTool
 {
+    public const string ToolName = "get_court_availability";
+
     private static readonly object Schema = new
     {
         type = "object",
@@ -29,7 +31,7 @@ public sealed class CourtAvailabilityTool(
         additionalProperties = false
     };
 
-    public string Name => "get_court_availability";
+    public string Name => ToolName;
 
     public string Description =>
         "Xem tình trạng slot 30 phút (trống, đã đặt, đóng) và giá mỗi giờ của từng sân trong một ngày.";

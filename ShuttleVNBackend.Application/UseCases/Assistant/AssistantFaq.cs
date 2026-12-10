@@ -8,7 +8,10 @@ public static class AssistantFaq
 {
     public const string OpeningHours = "opening_hours";
     public const string SlotLength = "slot_length";
-    public const string Pricing = "pricing";
+
+    // The rule only. A concrete amount is availability data and must come from a lookup.
+    public const string PricingRule = "pricing_rule";
+
     public const string Cancellation = "cancellation";
     public const string BookingFlow = "booking_flow";
     public const string Payment = "payment";
@@ -16,7 +19,7 @@ public static class AssistantFaq
 
     public static readonly string[] Topics =
     [
-        OpeningHours, SlotLength, Pricing, Cancellation, BookingFlow, Payment, StaffContact
+        OpeningHours, SlotLength, PricingRule, Cancellation, BookingFlow, Payment, StaffContact
     ];
 
     private static readonly Dictionary<string, string> Answers = new(StringComparer.Ordinal)
@@ -26,9 +29,9 @@ public static class AssistantFaq
             "bạn xem giờ cụ thể ở trang chi tiết sân.",
         [SlotLength] =
             "Sân đặt theo slot 30 phút, tối thiểu 30 phút. Giờ bắt đầu và kết thúc rơi vào phút 00 hoặc 30.",
-        [Pricing] =
+        [PricingRule] =
             "Giá tính theo giờ và có thể khác nhau theo khung giờ trong ngày và ngày trong tuần. " +
-            "Giá hiển thị khi bạn chọn sân và khung giờ trên trang Đặt sân.",
+            "Bạn cho mình ngày và khung giờ muốn chơi, mình kiểm tra số tiền cụ thể giúp bạn.",
         [Cancellation] =
             "Đơn Chờ xác nhận hoặc Đã xác nhận có thể hủy hoặc đổi lịch khi còn ít nhất 1 giờ " +
             "trước giờ bắt đầu. Đơn đã thanh toán cần nhân viên xử lý.",

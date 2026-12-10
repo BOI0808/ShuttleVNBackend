@@ -41,7 +41,6 @@ public static class AssistantServiceRegistration
             client.Timeout = Timeout.InfiniteTimeSpan);
         services.AddScoped<AssistantChatService>();
         services.AddScoped<IAssistantTool, AnswerFaqTool>();
-        services.AddScoped<IAssistantTool, DeclineOutOfScopeTool>();
         services.AddScoped<IAssistantTool, ListCourtsTool>();
         services.AddScoped<IAssistantTool, CourtAvailabilityTool>();
 

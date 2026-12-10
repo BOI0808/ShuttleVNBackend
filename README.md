@@ -150,4 +150,5 @@ Container API sẽ được map ra cổng `8080:8080` (hoặc cổng cấu hình
 5. **Trợ lý ảo AI (AI Assistant)**:
    * Endpoint tra cứu thông tin `/api/assistant/chat` và luồng thời gian thực `/api/assistant/chat/stream` (Server-Sent Events).
    * Hỗ trợ gọi tool kiểm tra lịch trống và giá sân (`list_courts`, `get_court_availability`).
+   * Lượt đầu tiên bắt buộc gọi `declare_intent` để khai báo loại câu hỏi; server quyết định bộ tool được phép dùng theo intent đó (không dò từ khóa tiếng Việt).
    * Giới hạn an toàn: tối đa 20 tin nhắn, 2000 ký tự/tin nhắn, rate limit 20 request/phút/IP.
