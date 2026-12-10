@@ -57,7 +57,9 @@ public sealed class AssistantChatService(
 
         var reply = AssistantReplyValidator.FallbackReply;
         AssistantIntent? intent = null;
-        var lookupHappened = false;
+
+        // list_courts only names the courts; the price and the free slots come from availability.
+        var availabilityFetched = false;
 
         for (var round = 0; round <= _settings.MaxToolRounds; round++)
         {
@@ -69,7 +71,9 @@ public sealed class AssistantChatService(
             var completionRequest = new ChatCompletionRequest(
                 messages,
                 toolSpecs,
-                round == 0 && toolSpecs.Count > 0 ? "required" : "auto");
+                RequiresToolCall(round, intent, availabilityFetched) && toolSpecs.Count > 0
+                    ? "required"
+                    : "auto");
 
             var accumulatedText = new StringBuilder();
             List<ChatToolCall>? toolCalls = null;
@@ -157,7 +161,7 @@ public sealed class AssistantChatService(
                     if (!outcome.IsError)
                     {
                         allowedNumbers.UnionWith(AssistantReplyValidator.CollectEvidence(outcome.Payload));
-                        lookupHappened = true;
+                        availabilityFetched |= call.Name == CourtAvailabilityTool.ToolName;
                     }
 
                     messages.Add(new ChatCompletionMessage("tool", outcome.Payload, ToolCallId: call.Id));
@@ -166,10 +170,15 @@ public sealed class AssistantChatService(
                 continue;
             }
 
+            // A round that was forced to call a tool but answered in prose is a guess. Dropping it
+            // and asking again is what turns the declaration into an actual lookup.
+            if (canCallTools && RequiresToolCall(round, intent, availabilityFetched))
+                continue;
+
             // Only a data answer is the model's own prose, and only after a real lookup.
             var candidate = accumulatedText.ToString();
             reply = intent is AssistantIntent.Availability
-                    && lookupHappened
+                    && availabilityFetched
                     && !AssistantReplyValidator.HasUnsupportedNumbers(candidate, allowedNumbers)
                 ? AssistantReplyValidator.Sanitize(candidate, _settings.MaxReplyChars)
                 : AssistantReplyValidator.FallbackReply;
@@ -181,6 +190,24 @@ public sealed class AssistantChatService(
         // ponytail: no token-by-token typing; stream per sentence when the UI needs it.
         yield return new AssistantStreamEvent.TextDelta(reply);
         yield return new AssistantStreamEvent.Done(reply);
+    }
+
+    /// <summary>
+    ///     Prose is only accepted once the data behind it exists. Until then the model is forced to
+    ///     call a tool, because a free-text round before a lookup is a guess and would be discarded.
+    /// </summary>
+    private static bool RequiresToolCall(int round, AssistantIntent? intent, bool availabilityFetched)
+    {
+        if (round == 0) return true;
+
+        return intent switch
+        {
+            // Without a declaration there is nothing to answer with yet.
+            null => true,
+            AssistantIntent.Policy => true,
+            AssistantIntent.Availability => !availabilityFetched,
+            _ => false
+        };
     }
 
     /// <summary>

@@ -356,6 +356,47 @@ public class AssistantChatServiceTests
     }
 
     [Fact]
+    public async Task DeclaredAvailability_AnsweringWithoutALookup_IsRejectedAndForcedBackToTheTool()
+    {
+        // The reported regression: the model declared intent then described slots from memory, so
+        // the customer only ever saw the fallback sentence. The turn must not end before the lookup.
+        var client = new FakeChatClient(
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Text("Hôm nay còn sân 2 từ 18:00 đến 20:00 nhé."),
+            FakeChatClient.Call(CourtAvailabilityTool.ToolName, """{"date":"2026-11-26"}"""),
+            FakeChatClient.Text("Sân 2 còn trống 18:00–20:00, giá 120.000đ/giờ."));
+
+        var service = Build(client, new AnswerFaqTool(), new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(MissingSlotQuestion));
+
+        Assert.Contains("18:00", reply);
+        Assert.DoesNotContain(AssistantReplyValidator.FallbackReply, reply);
+        Assert.Equal(4, client.Requests.Count);
+        Assert.Equal("required", client.Requests[1].ToolChoice);
+        Assert.Equal("auto", client.Requests[3].ToolChoice);
+    }
+
+    [Fact]
+    public async Task DeclaredAvailability_ListingCourtsOnly_DoesNotCountAsAPriceLookup()
+    {
+        // list_courts carries names, not slots or prices, so prose after it is still a guess.
+        var client = new FakeChatClient(
+            Intent(DeclareIntentTool.Availability),
+            FakeChatClient.Call(ListCourtsTool.ToolName, "{}"),
+            FakeChatClient.Text("Sân 2 giá 180.000đ/giờ."));
+
+        var service = Build(
+            client,
+            new AnswerFaqTool(),
+            new CourtListTool(),
+            new CourtLookupTool(CourtPayload));
+        var reply = await ReadReplyAsync(service.StreamAsync(PriceQuestion));
+
+        Assert.DoesNotContain("180.000", reply);
+        Assert.Equal(AssistantReplyValidator.FallbackReply, reply);
+    }
+
+    [Fact]
     public async Task ModelReturnsNothingAtAll_CustomerStillGetsAUsableReply()
     {
         var client = new FakeChatClient(FakeChatClient.Text(string.Empty));
@@ -444,6 +485,20 @@ public class AssistantChatServiceTests
         public Task<ToolOutcome> ExecuteAsync(JsonElement arguments, CancellationToken ct)
         {
             return Task.FromResult(new ToolOutcome(IsError, payload));
+        }
+    }
+
+    private sealed class CourtListTool : IAssistantTool
+    {
+        public string Name => ListCourtsTool.ToolName;
+
+        public string Description => "Stub court list for tests.";
+
+        public object Parameters => new { type = "object", properties = new { } };
+
+        public Task<ToolOutcome> ExecuteAsync(JsonElement arguments, CancellationToken ct)
+        {
+            return Task.FromResult(new ToolOutcome(false, new { courts = new[] { new { courtId = 2, name = "Sân 2" } } }));
         }
     }
 }

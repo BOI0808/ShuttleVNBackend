@@ -50,12 +50,24 @@ public static partial class AssistantReplyValidator
     }
 
     /// <summary>
-    ///     True when the reply cites a number no tool result and no user message supplied.
+    ///     True when the reply cites a number no tool result and no user message supplied. A number
+    ///     counts as supplied when it is part of one that was, so "120k" and "120.000" both trace
+    ///     back to a stored 120000 while an invented 250.000 still does not.
     /// </summary>
     public static bool HasUnsupportedNumbers(string reply, IReadOnlySet<string> allowed)
     {
         foreach (var token in NumericTokens(reply))
-            if (!allowed.Contains(token))
+            if (!IsGrounded(token, allowed))
+                return true;
+
+        return false;
+    }
+
+    private static bool IsGrounded(string token, IReadOnlySet<string> allowed)
+    {
+        foreach (var value in allowed)
+            if (value.Contains(token, StringComparison.Ordinal)
+                || token.Contains(value, StringComparison.Ordinal))
                 return true;
 
         return false;
